@@ -894,6 +894,8 @@ The default configuration enables four built-in agents:
 
 Use `observation` and `reflection` to select built-ins. Capture accepts custom instructions or a custom schema and hook, but always shares the Observer's structured call and model. The agent-backed remind, curate, and learn built-ins accept instruction, model, and `maxSteps` overrides. Set `tools: false` to remove the `knowledge_search`, `knowledge_read`, and `knowledge_browse` tools from the main agent.
 
+The remind, curate, and learn agents resolve their model in order: the per-agent `model` override, then an explicitly configured observational memory model (the observation model, or the top-level OM model), and finally the main agent's model. Hosts that run these agents without a main-agent reference only need an OM model configured.
+
 ```typescript title="src/mastra/memory.ts"
 const subconscious = new Subconscious({
   observation: ['capture', { name: 'remind', maxSteps: 3 }],
@@ -910,7 +912,7 @@ Knowledge uses the scope chain `org → resource → thread`. Reads include the 
 
 By default the resource rung comes from the run's `resourceId`. Setting `knowledgeResourceId` on the request context overrides the resource rung across all Subconscious scope resolution, letting a host share one knowledge graph across many runs, for example scoping knowledge to a project instead of a session. When the key is absent, behavior is unchanged.
 
-Entities provide identity. Facts contain scoped prose, provenance, capture time, and an optional event time. Pages are curated documents with wikilinks; they aren't graph entities. `knowledge_search` combines lexical and semantic ranking, while `knowledge_read` and `knowledge_browse` retrieve records, mentions, and backlinks within the caller's scope.
+Entities provide identity. Facts contain scoped prose, provenance, capture time, an optional event time, and an optional metadata record. The capture agent can attach a short `reason` explaining why a fact was worth keeping; it is stored at `metadata.reason` for auditing and display. Pages are curated documents with wikilinks; they aren't graph entities. `knowledge_search` combines lexical and semantic ranking, while `knowledge_read` and `knowledge_browse` retrieve records, mentions, and backlinks within the caller's scope.
 
 Curator removal soft-deletes facts. Normal reads and search exclude deleted facts. Restoration is available only through the application storage API, not through agent tools.
 
@@ -924,7 +926,7 @@ const subconscious = new Subconscious({
 })
 ```
 
-A pin is a knowledge fact on a reserved entity, so each pin has a stable id, its own scope, and provenance. The curator maintains the set with `knowledge_pin`, `knowledge_edit_pin`, and `knowledge_unpin`. Unpinning soft-deletes the fact; editing replaces it under a new id, since facts are append-only.
+A pin is a knowledge fact on a reserved entity, so each pin has a stable id, its own scope, and provenance. The curator maintains the set with `knowledge_pin`, `knowledge_edit_pin`, and `knowledge_unpin`. Both write tools accept an optional `reason` (stored at `metadata.reason`) recording why the pin must stay in context; edits carry existing metadata forward. Unpinning soft-deletes the fact; editing replaces it under a new id, since facts are append-only.
 
 Delivery is a state signal projected by a processor. When no snapshot is in the visible context (first emission, or observational memory evicted it) the full set is emitted as a `<pinned-knowledge>` snapshot; a change while a snapshot is visible emits a `<pinned-knowledge-update>` delta carrying only that change; an unchanged turn emits nothing, so a stable pin set costs nothing after the first turn. Unpinning the last pin emits an empty snapshot so the lane clears rather than replaying stale content.
 
@@ -936,7 +938,7 @@ Curator-maintained pins depend on reflection running. Hosts whose conversations 
 
 Activity uses a bounded state signal with cache-key deduplication. Unchanged snapshots don't add another signal. Set `activity: false` to suppress routine snapshots; failure states still emit so clients can surface background errors. Reminders use the reactive signal lane and remain quiet when no relevant knowledge is found.
 
-Capture shares the Observer's structured call and model. Remind adds at most one bounded agent run per observation cycle. Curate and learn run sequentially after a committed reflection and use separate durable cursors. The agent-backed built-ins enforce `maxSteps`; all built-ins propagate cancellation and can't recursively enable Subconscious memory.
+Capture shares the Observer's structured call and model. Remind adds at most one bounded agent run per observation cycle. Curate and learn run sequentially after a committed reflection and use separate durable cursors. The curator can also run without a reflection: `Memory.runCuration` executes it directly over the pending fact worklist (hosts can call it at natural boundaries, for example when a work item changes phase), and setting `curationCadence` on the Subconscious config runs it after every N committed observation runs. The agent-backed built-ins enforce `maxSteps`; all built-ins propagate cancellation and can't recursively enable Subconscious memory.
 
 Background failures don't roll back observation or reflection. Mastra adds the failure to the activity state's `errors` array and emits a `data-subconscious-error` part for clients that display runtime status.
 
