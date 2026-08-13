@@ -24,6 +24,7 @@ import type {
   NotificationsStorage,
   ThreadStateStorage,
   KnowledgeStorage,
+  WorkflowDefinitionsStorage,
 } from './domains';
 import { InMemoryThreadStateStorage } from './domains/thread-state/inmemory';
 import type { PruneOptions, PruneResult, RetentionConfig, TableRetentionPolicy } from './retention';
@@ -31,6 +32,7 @@ import type { PruneOptions, PruneResult, RetentionConfig, TableRetentionPolicy }
 /** Map of all storage domain interfaces available in a composite store. */
 export type StorageDomains = {
   workflows?: WorkflowsStorage;
+  workflowDefinitions?: WorkflowDefinitionsStorage;
   scores?: ScoresStorage;
   memory?: MemoryStorage;
   channels?: ChannelsStorage;
@@ -286,6 +288,15 @@ function isPruneCapable(value: unknown): value is PruneCapable {
   return typeof value === 'object' && value !== null && typeof (value as PruneCapable).prune === 'function';
 }
 
+/** A store or domain that owns a client/connection handle it can release. */
+interface Closable {
+  close(): Promise<void>;
+}
+
+function isClosable(value: unknown): value is Closable {
+  return typeof value === 'object' && value !== null && typeof (value as Closable).close === 'function';
+}
+
 export class MastraCompositeStore extends MastraBase {
   protected hasInitialized: null | Promise<boolean> = null;
   protected shouldCacheInit = true;
@@ -371,6 +382,7 @@ export class MastraCompositeStore extends MastraBase {
       this.stores = {
         memory: resolve('memory'),
         workflows: resolve('workflows'),
+        workflowDefinitions: resolve('workflowDefinitions'),
         scores: resolve('scores'),
         observability: resolve('observability'),
         agents: resolve('agents'),
@@ -518,13 +530,24 @@ export class MastraCompositeStore extends MastraBase {
    * cover, so we never double-init the same domain instance.
    */
   async init(): Promise<void> {
-    // to prevent race conditions, await any current init
-    if (this.shouldCacheInit && (await this.hasInitialized)) {
+    if (!this.shouldCacheInit) {
+      await this.#runInit();
       return;
     }
 
-    this.hasInitialized = this.#runInit();
-    await this.hasInitialized;
+    if (this.hasInitialized) {
+      await this.hasInitialized;
+      return;
+    }
+
+    const initPromise = this.#runInit().catch(error => {
+      if (this.hasInitialized === initPromise) {
+        this.hasInitialized = null;
+      }
+      throw error;
+    });
+    this.hasInitialized = initPromise;
+    await initPromise;
   }
 
   async #runInit(): Promise<boolean> {
@@ -561,6 +584,7 @@ export class MastraCompositeStore extends MastraBase {
     if (this.stores) {
       maybeInit(this.stores.memory);
       maybeInit(this.stores.workflows);
+      maybeInit(this.stores.workflowDefinitions);
       maybeInit(this.stores.scores);
       maybeInit(this.stores.observability);
       maybeInit(this.stores.agents);
@@ -587,12 +611,55 @@ export class MastraCompositeStore extends MastraBase {
     return true;
   }
   /**
-   * Optional lifecycle hook: release underlying client/connection handles.
-   * Implementations (e.g. LibSQLStore) override this to checkpoint WAL files
-   * and close the database client so OS handles are freed synchronously.
+   * Lifecycle hook: release underlying client/connection handles.
+   * Adapters (e.g. LibSQLStore) override this to checkpoint WAL files and close
+   * the database client so OS handles are freed synchronously.
    * Called automatically by Mastra.shutdown().
+   *
+   * When used for composition this forwards to whatever it was built from: the
+   * `default` and `editor` parents, plus any domain that owns a handle of its
+   * own. Each target is closed once even when the same store backs several
+   * domains, and a failure in one is logged and skipped so the remaining
+   * handles are still released.
    */
-  close?(): Promise<void>;
+  async close(): Promise<void> {
+    const targets = new Map<Closable, string>();
+    const collect = (candidate: unknown, label: string) => {
+      if (!isClosable(candidate) || targets.has(candidate)) return;
+      targets.set(candidate, label);
+    };
+
+    collect(this.parentDefault, 'default');
+    collect(this.parentEditor, 'editor');
+
+    // Domains that came from a parent are the parent's to close — closing
+    // them here too could double-close a shared client. Mirrors the
+    // already-initialized bookkeeping in #runInit().
+    const parentOwned = new Set<unknown>();
+    const addParentDomains = (parent?: MastraCompositeStore) => {
+      if (!parent?.stores) return;
+      for (const domain of Object.values(parent.stores)) {
+        if (domain) parentOwned.add(domain);
+      }
+    };
+    addParentDomains(this.parentDefault);
+    addParentDomains(this.parentEditor);
+
+    for (const [domainKey, domain] of Object.entries(this.stores ?? {})) {
+      if (parentOwned.has(domain)) continue;
+      collect(domain, `domain "${domainKey}"`);
+    }
+
+    await Promise.all(
+      Array.from(targets, async ([target, label]) => {
+        try {
+          await target.close();
+        } catch (error) {
+          this.logger?.error(`close() failed for ${label} storage`, { error });
+        }
+      }),
+    );
+  }
 }
 
 /**

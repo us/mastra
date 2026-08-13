@@ -17,7 +17,7 @@ import { detectProject } from '@mastra/code-sdk/utils/project';
 import type { ProjectInfo } from '@mastra/code-sdk/utils/project';
 import type { SlashCommandMetadata } from '@mastra/code-sdk/utils/slash-command-loader';
 import type { StorageMaintenance } from '@mastra/code-sdk/utils/storage-maintenance';
-import type { AgentController, AgentControllerMessage, Session } from '@mastra/core/agent-controller';
+import type { AgentController, MastraDBMessage, Session } from '@mastra/core/agent-controller';
 import type { SkillMetadata, Workspace } from '@mastra/core/workspace';
 import type { GithubSignals } from '@mastra/github-signals';
 import type { AskQuestionInlineComponent } from './components/ask-question-inline.js';
@@ -41,6 +41,7 @@ import { showError, showInfo } from './display.js';
 
 import { GoalManager } from './goal-manager.js';
 import type { OnboardingInlineComponent } from './onboarding-inline.js';
+import { RenderScheduler } from './render-scheduler.js';
 import { getEditorTheme, mastra, TERM_WIDTH_BUFFER } from './theme.js';
 import { VoiceController } from './voice/voice-controller.js';
 
@@ -169,6 +170,7 @@ export interface TUIState {
 
   // ── TUI framework (set once) ──────────────────────────────────────────
   ui: TUI;
+  renderScheduler?: RenderScheduler;
   chatContainer: Container;
   editorContainer: Container;
   idleCounter?: IdleCounterComponent;
@@ -182,7 +184,7 @@ export interface TUIState {
   isInitialized: boolean;
   gradientAnimator?: GradientAnimator;
   streamingComponent?: AssistantMessageComponent;
-  streamingMessage?: AgentControllerMessage;
+  streamingMessage?: MastraDBMessage;
   pendingTools: Map<string, IToolExecutionComponent>;
   /** Task tools are hidden on success but promoted to normal tool boxes on errors */
   pendingTaskToolIds: Set<string>;
@@ -236,6 +238,13 @@ export interface TUIState {
   /** Queue of pending inline questions waiting to be shown (when one is already active) */
   pendingInlineQuestions: Array<() => void>;
   activeInlinePlanApproval?: PlanApprovalInlineComponent;
+  /**
+   * Focus deferred because a command overlay was open when a plan approval
+   * arrived. Handed off (setFocus) when the overlay stack empties, guarded by
+   * `pendingFocus === activeInlinePlanApproval` so a stale value never steals
+   * focus. See installOverlayFocusHandoff in setup.ts.
+   */
+  pendingFocus?: Component;
   activeOnboarding?: OnboardingInlineComponent;
   lastSubmitPlanComponent?: Component;
   pendingSubmitPlanComponents: Map<string, PlanApprovalInlineComponent>;
@@ -346,6 +355,7 @@ export function createTUIState(options: MastraTUIOptions): TUIState {
     });
   }
   const ui = new TUI(terminal);
+  const renderScheduler = new RenderScheduler(() => ui.requestRender());
 
   // Perf profiling removed
 
@@ -353,6 +363,7 @@ export function createTUIState(options: MastraTUIOptions): TUIState {
   const editorContainer = new Container();
   const footer = new Container();
   const editor = new CustomEditor(ui, getEditorTheme());
+  editor.requestRender = () => renderScheduler.request();
   const result: TUIState = {
     // Core dependencies
     controller: options.controller,
@@ -367,6 +378,7 @@ export function createTUIState(options: MastraTUIOptions): TUIState {
 
     // TUI framework
     ui,
+    renderScheduler,
     chatContainer,
     editorContainer,
     editor,

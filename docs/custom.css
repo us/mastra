@@ -31,7 +31,7 @@
 
 @import 'tailwindcss' source('./src/');
 @import 'tw-animate-css';
-
+@import '@mastra/docusaurus-plugin-kapa';
 /* Scan the Algolia search plugin's compiled output so its Tailwind utility classes are generated.
    The plugin's index.css contains `@source "./dist/"` resolved relative to the package. */
 @import '@mastra/docusaurus-plugin-algolia';
@@ -67,10 +67,10 @@
   --mastra-green-code: #177326;
 
   /* Nextra text colors - Light mode */
-  --mastra-text-primary: #0a0a0a;
+  --mastra-text-primary: #080808;
   --mastra-text-secondary: #141414;
-  --mastra-text-tertiary: #5f5f5f;
-  --mastra-text-quaternary: #7f7e7e;
+  --mastra-text-tertiary: #494949;
+  --mastra-text-quaternary: #737272;
   --mastra-text-muted: #8f8f8f;
   --mastra-text-muted-2: #929292;
 
@@ -156,9 +156,12 @@
 
   /* Menu/Sidebar */
   --doc-sidebar-width: 280px;
-  --ifm-menu-color: var(--mastra-text-secondary);
+  --ifm-menu-color: var(--mastra-text-tertiary);
   --ifm-menu-color-active: var(--mastra-text-primary);
   --ifm-menu-link-sublist-icon: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="16px" height="16px" viewBox="0 0 24 24"><path fill="rgba(95,95,95,1)" d="M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z"></path></svg>');
+  --ifm-menu-link-padding-vertical: 0.5rem;
+  --ifm-menu-color-background-active: rgba(0, 0, 0, 0.05);
+  --ifm-menu-color-background-hover: rgba(0, 0, 0, 0.03);
 
   /* Chat Sidebar */
   --doc-sidebar-hidden-width: 30px;
@@ -192,8 +195,8 @@
   /* Nextra text colors - Dark mode */
   --mastra-text-primary: #ffffff;
   --mastra-text-secondary: #e6e6e6;
-  --mastra-text-tertiary: #939393;
-  --mastra-text-quaternary: #707070;
+  --mastra-text-tertiary: #9d9d9d;
+  --mastra-text-quaternary: #787878;
 
   /* Nextra surface colors - Dark mode */
   --mastra-surface-1: hsla(0, 0%, 8%, 1);
@@ -231,8 +234,10 @@
   --ifm-navbar-link-hover-color: var(--mastra-text-primary);
 
   /* Menu/Sidebar */
-  --ifm-menu-color: var(--mastra-text-secondary);
+  --ifm-menu-color: var(--mastra-text-tertiary);
   --ifm-menu-color-active: var(--mastra-text-primary);
+  --ifm-menu-color-background-active: rgba(255, 255, 255, 0.1);
+  --ifm-menu-color-background-hover: rgba(255, 255, 255, 0.05);
 }
 
 /* ==================================================================== */
@@ -411,6 +416,85 @@
   }
 }
 
+/*
+ * The Kapa plugin's DocRoot/Layout/Main renames the classic theme's hashed
+ * layout classes (`.docMainContainer_*`, `.docItemWrapper_*`) to stable names
+ * (`.doc-main-container`, `.doc-item-wrapper`) and drops the classic theme's
+ * `container padding-top--md padding-bottom--lg` utilities from the wrapper.
+ * The classic flex-grow rules no longer match, so the doc column collapses to
+ * 0 width, and without the padding the content sits flush against the navbar.
+ * Restore both the grow behaviour and the container width/padding using the
+ * classic theme's own Infima variables.
+ */
+.doc-main-container,
+.doc-chat-layout .doc-item-wrapper {
+  flex-grow: 1;
+  min-width: 0;
+}
+
+.doc-chat-layout .doc-item-wrapper {
+  width: 100%;
+  max-width: var(--ifm-container-width);
+  margin: 0 auto;
+  /* Mirrors the classic theme's `padding-top--md` (1rem) / `padding-bottom--lg`
+   * (2rem) plus `container` horizontal padding. */
+  padding: 1rem var(--ifm-spacing-horizontal) 2rem;
+}
+
+.doc-chat-interface__send {
+  background: #fff !important;
+}
+
+.doc-chat-interface__send:hover {
+  background: #c4c4c4 !important;
+}
+
+.doc-chat-interface__send svg {
+  color: #000 !important;
+}
+
+.doc-chat-scroll-to-bottom svg {
+  color: #fff !important;
+}
+
+[data-theme='dark'] .doc-chat-scroll-to-bottom svg {
+  color: #000 !important;
+}
+
+[data-theme='dark'] .doc-chat-interface__send {
+  background: #000 !important;
+}
+
+[data-theme='dark'] .doc-chat-interface__send:hover {
+  background: #3c3c3c !important;
+}
+
+[data-theme='dark'] .doc-chat-interface__send svg {
+  color: #fff !important;
+}
+
+[data-streamdown='table'] {
+  margin-bottom: 0;
+}
+
+[data-streamdown='code-block-body'] pre {
+  margin-bottom: 0;
+  padding: var(--ifm-pre-padding) !important;
+}
+
+[data-streamdown='code-block-body'] pre > code > span {
+  display: block;
+}
+
+.theme-back-to-top-button {
+  display: none;
+}
+
+.doc-chat-fab {
+  background: var(--mastra-color-surface-elevation-sm) !important;
+  border: var(--ifm-button-border-width) solid var(--mastra-color-surface-hover) !important;
+}
+
 /* Themed aliases + plugin overrides for dark mode */
 [data-theme='dark'] {
   --mastra-color-surface-bg: var(--mastra-color-dark-surface-bg);
@@ -576,67 +660,51 @@ input[type='search']::-ms-clear {
 }
 
 /* ====================  Sidebar ==================== */
-span[class*='categoryLinkLabel'] {
-  color: var(--mastra-text-primary);
-}
-
 .menu__link {
-  font-size: 14px;
-  color: var(--mastra-text-tertiary);
+  font-size: 0.875rem;
   font-weight: 400;
-  padding-block: 0.25rem;
+  border-radius: 12px;
+  transition: all 0.2s ease-in-out;
+  height: 34px;
 
-  &:after {
-    background: var(--ifm-menu-link-sublist-icon) center;
-    transform-origin: center;
+  &:hover {
+    color: var(--mastra-text-primary);
   }
 }
 
-.theme-doc-sidebar-item-link-level-2 .menu__link {
-  padding-inline-start: 0;
+.menu__link span[class*='linkLabel'] {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
-.menu__caret {
+.menu__list-item-collapsible {
+  border-radius: 12px;
+}
+
+.menu__list-item:not(:first-child) {
+  margin-top: 1px;
+}
+
+.sidebar-group-name {
+  margin-top: 1rem !important;
+}
+
+.sidebar-group-name > .menu__list {
+  padding-left: 0;
+}
+
+.sidebar-group-name > .menu__list-item-collapsible {
   &:hover {
     background: transparent;
   }
-
-  &::before {
-    content: '';
-    background: var(--ifm-menu-link-sublist-icon) center;
-    transform-origin: center;
-    position: absolute;
-    right: 12%;
-  }
 }
 
-.menu__link--active:not(.menu__link--sublist) {
-  &after {
-    background: var(--ifm-menu-link-sublist-icon) center;
-    transform-origin: center;
-  }
-
-  background: transparent;
-}
-
-.menu__link:hover {
-  background: transparent;
-  color: var(--mastra-green-accent-3);
-}
-
-[data-theme='dark'] .menu__link:hover {
-  color: var(--mastra-green-accent);
-}
-
-.menu__link--active {
-  background: transparent;
-  color: var(--mastra-green-accent-3);
-  font-weight: 500;
-  position: relative;
-}
-
-[data-theme='dark'] .menu__link--active {
-  color: var(--mastra-green-accent);
+.sidebar-group-name > .menu__list-item-collapsible span[class*='categoryLinkLabel'] {
+  text-transform: uppercase;
+  letter-spacing: 0.025em;
+  font-size: 0.7rem;
+  color: var(--mastra-text-quaternary);
 }
 
 h2:has(code) {
@@ -834,8 +902,7 @@ video {
   background: none;
 }
 
-pre,
-.copilotKitCodeBlock div {
+pre {
   --prism-background-color: var(--mastra-surface-2);
   background: var(--mastra-surface-2);
   border: 0.5px solid var(--border) !important;
@@ -909,11 +976,6 @@ pre,
 div[class*='codeBlockTitle'] + div[class*='codeBlockContent'] pre {
   border-top-left-radius: 0 !important;
   border-top-right-radius: 0 !important;
-}
-
-.copilotKitCodeBlock div * {
-  font-family: var(--ifm-font-family-monospace) !important;
-  font-size: 13px;
 }
 
 pre * {
@@ -1116,25 +1178,59 @@ article p {
   border-bottom: 0.5px solid var(--border) !important;
 }
 
-.theme-doc-sidebar-item-link-level-2 {
-  padding-inline-start: 0.75rem;
-  margin-block-end: calc(0.25rem * 1.5);
+html.plugin-id-integrations.docs-doc-id-index {
+  div[data-name='doc-breadcrumbs-copy'] {
+    display: none;
+  }
+  h1 {
+    margin-top: 2rem;
+  }
 }
 
 @media (min-width: 62.25rem) {
+  html.plugin-id-integrations.docs-doc-id-index {
+    #doc-item-container {
+      max-width: 70rem;
+    }
+    [class*='docItemContainer'] {
+      max-width: 70rem;
+    }
+  }
+
   #doc-item-container {
     gap: 2rem;
   }
 
-  .theme-doc-sidebar-item-link-level-2 .menu__link {
-    padding-inline-start: 0.25rem;
+  .menu__caret {
+    &::before {
+      background: var(--ifm-menu-link-sublist-icon) center;
+    }
   }
+
+  .menu__link {
+    &:after {
+      background: var(--ifm-menu-link-sublist-icon) center;
+      transform-origin: center;
+    }
+  }
+
+  /* stylelint-disable selector-class-pattern */
+  li[data-contextual-sidebar='true'] > .menu__link::after {
+    content: '';
+    flex: 0 0 1.25rem;
+    height: 1.25rem;
+    margin-inline-start: auto;
+    background: var(--ifm-menu-link-sublist-icon) center;
+    transform: rotate(90deg);
+    transition: transform var(--ifm-transition-fast) linear;
+  }
+  /* stylelint-enable selector-class-pattern */
 
   [class*='docSidebarContainer'] {
     width: 280px !important;
   }
 
-  .theme-doc-sidebar-container [class*='sidebar'] {
+  .theme-doc-sidebar-container [class^='sidebar_'] {
     width: 280px !important;
   }
 
@@ -1425,103 +1521,6 @@ article p {
     appearance: none;
   }
 
-  .copilotKitMarkdown p {
-    font-size: 14px !important;
-    margin-bottom: 8px;
-  }
-
-  .copilotKitMarkdown pre {
-    padding: 0px;
-  }
-
-  .copilotKitMarkdown hr {
-    margin-block: 12px !important;
-    color: var(--borders-subtle) !important;
-  }
-
-  .copilotKitMarkdown h3 {
-    font-size: calc((16 / 16) * 1rem) !important;
-    font-weight: 500;
-    word-spacing: -1px;
-    margin-bottom: 8px;
-    margin-top: 20px;
-  }
-
-  .copilotKitMarkdown h2 {
-    font-size: calc((18 / 16) * 1rem) !important;
-    font-weight: 500;
-    word-spacing: -1px;
-    margin-bottom: 8px;
-    margin-top: 20px;
-    text-decoration: underline;
-  }
-
-  .copilotKitMarkdown a {
-    color: var(--mastra-green-accent-2) !important;
-    padding-left: 2px !important;
-    font-weight: 500;
-
-    &:where(.dark, .dark *) {
-      color: var(--mastra-green-accent) !important;
-    }
-  }
-
-  .copilotKitCodeBlockToolbar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 8px;
-  }
-
-  .copilotKitMarkdown ul {
-    :where(& > :not(:last-child)) {
-      --tw-space-y-reverse: 0;
-      /* --spacing: 0.25rem; */
-      margin-block-start: calc(calc(var(--spacing) * 2) /* 0.25rem = 4px */ * var(--tw-space-y-reverse));
-      margin-block-end: calc(calc(var(--spacing) * 2) /* 0.25rem = 4px */ * calc(1 - var(--tw-space-y-reverse)));
-    }
-  }
-
-  button.copilotKitCodeBlockToolbarButton {
-    cursor: pointer !important;
-  }
-
-  .copilotKitCodeBlockToolbarButtons {
-    display: flex;
-    gap: 4px;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .copilotKitCodeBlock > div {
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-
-    &::-webkit-scrollbar {
-      display: none;
-    }
-  }
-
-  #custom-chat-input {
-    /* hide scroll bar */
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-  }
-
-  #custom-chat-input::-webkit-scrollbar {
-    display: none;
-  }
-
-  /* Hide TOC when chatbot sidebar is open using CSS variable */
-  /* Note: Container style queries (@container style()) only work on properties
-   set directly on the container element itself, not on root/ancestor elements.
-   Since --chatbot-sidebar-open is set on document.documentElement (:root),
-   we use attribute selectors instead to check for the inline style. */
-
-  /*html[style*="--chatbot-sidebar-open: 1"] #toc-column {
-    display: none;
-  }*/
-
   #doc-item-container {
     container-name: doc;
   }
@@ -1560,66 +1559,9 @@ article p {
     overflow-x: revert;
   }
 
-  .theme-doc-sidebar-item-link.theme-doc-sidebar-item-link-level-1 > a {
-    padding-inline-start: 0.5rem;
-  }
-
   [class*='docItemContainer'] {
     max-width: 48rem;
     margin: 0 auto;
-  }
-
-  li.theme-doc-sidebar-item-category-level-1 > ul.menu__list {
-    margin-bottom: 0.25rem;
-    position: relative;
-
-    &::before {
-      content: '';
-      position: absolute;
-      width: 1px;
-      inset-inline-start: calc(0.25rem * 3);
-      inset-block: calc(0.25rem * 1);
-      background-color: var(--sidebar-border);
-    }
-  }
-
-  .menu__link--active:not(.menu__link--sublist)::before {
-    content: '';
-    position: absolute;
-    left: calc(0.25rem * -3);
-    top: calc(0.25rem * 1);
-    bottom: 0;
-    width: 1.5px;
-    background: var(--mastra-green-accent-3);
-    border-radius: 8px;
-  }
-
-  li.theme-doc-sidebar-item-link-level-3 .menu__link--active:not(.menu__link--sublist)::before {
-    left: calc(0.25rem * -2);
-  }
-
-  li.theme-doc-sidebar-item-link-level-4 .menu__link--active:not(.menu__link--sublist)::before {
-    left: calc(0.25rem * -5);
-  }
-
-  li.theme-doc-sidebar-item-link-level-5 .menu__link--active:not(.menu__link--sublist)::before {
-    left: calc(0.25rem * -8);
-  }
-
-  [data-theme='dark'] .menu__link--active:not(.menu__link--sublist)::before {
-    background: var(--mastra-green-accent);
-  }
-
-  .menu__list-item:not(:first-child) {
-    margin-top: 0.5rem;
-  }
-
-  .menu__list-item-collapsible:hover {
-    background: transparent;
-  }
-
-  .menu__list-item-collapsible--active {
-    background: transparent;
   }
 
   .theme-doc-sidebar-container.theme-doc-sidebar-container {
@@ -1629,10 +1571,6 @@ article p {
        clips the inverse corner that intentionally overflows the right edge.
        Override it here with matching-or-higher specificity. */
     clip-path: none;
-  }
-
-  [class*='sidebar']:has(> .menu) {
-    padding-inline-start: 1rem;
   }
 
   .theme-doc-toc-desktop.theme-doc-toc-desktop {
@@ -1648,53 +1586,6 @@ article p {
     max-height: calc(100vh - var(--ifm-navbar-height) - 8rem);
     scrollbar-width: thin;
   }
-
-  .menu__link--sublist {
-    &::after {
-      @apply absolute right-[12%];
-    }
-  }
-
-  .theme-doc-sidebar-item-link:not(.theme-doc-sidebar-item-link-level-2) .menu__link {
-    @apply relative;
-  }
-
-  .menu__list-item-collapsible {
-    margin-inline-start: -0.25rem;
-  }
-
-  .theme-doc-sidebar-item-link-level-3 > a,
-  .theme-doc-sidebar-item-link-level-4 > a,
-  .theme-doc-sidebar-item-link-level-5 > a,
-  .theme-doc-sidebar-item-link-level-6 > a {
-    margin-inline-start: -0.25rem;
-  }
-
-  .theme-doc-sidebar-item-category-level-2 > .menu__list-item-collapsible {
-    margin-inline-start: 0.25rem;
-  }
-
-  .theme-doc-sidebar-item-category-level-2 > .menu__list-item-collapsible a {
-    &::after {
-      right: 16.5%;
-    }
-  }
-
-  .theme-doc-sidebar-item-category-level-3 > .menu__list-item-collapsible a {
-    &::after {
-      right: 20.4%;
-    }
-  }
-
-  .theme-doc-sidebar-item-category-level-4 > .menu__list-item-collapsible a {
-    &::after {
-      right: 24.6%;
-    }
-  }
-}
-
-.copilotKitCodeBlockToolbar {
-  display: none !important;
 }
 
 /* ==================== LEARN SECTION ==================== */

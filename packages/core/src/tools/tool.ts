@@ -4,11 +4,13 @@ import { RequestContext } from '../request-context';
 import { toStandardSchema } from '../schema';
 import type { PublicSchema, StandardSchemaWithJSON, InferPublicSchema } from '../schema';
 import type { SuspendOptions } from '../workflows';
+import { consumeBuilderValidatedInput } from './builder-validation-context';
 import type {
   McpMetadata,
   MCPToolProperties,
   NeedsApprovalFn,
   ToolAction,
+  ToolExecuteFunction,
   ToolExecutionContext,
   ToolPayloadTransform,
 } from './types';
@@ -273,7 +275,14 @@ export class Tool<
    * });
    * ```
    */
-  constructor(opts: ToolAction<TSchemaIn, TSchemaOut, TSuspendSchema, TResumeSchema, TContext, TId, TRequestContext>) {
+  constructor(
+    opts: Omit<
+      ToolAction<TSchemaIn, TSchemaOut, TSuspendSchema, TResumeSchema, TContext, TId, TRequestContext>,
+      'execute'
+    > & {
+      execute?: ToolExecuteFunction<TSchemaIn, TSchemaOut, TContext, TRequestContext>;
+    },
+  ) {
     (this as any)[MASTRA_TOOL_MARKER] = true;
     this.id = opts.id;
     this.description = opts.description;
@@ -308,9 +317,11 @@ export class Tool<
         // execution, and during resume the tool's execute function checks resumeData
         // and returns early without using the input args.
         const isResuming = !!(context?.resumeData || context?.agent?.resumeData);
+        const wasBuilderValidated = consumeBuilderValidatedInput(context);
+        const skipInputValidation = isResuming || wasBuilderValidated;
 
         let data: any = inputData;
-        if (!isResuming) {
+        if (!skipInputValidation) {
           // Validate input if schema exists
           const validationResult = validateToolInput(this.inputSchema, inputData, this.id);
           if (validationResult.error) {
@@ -565,12 +576,13 @@ type CreateToolOpts<
     TId,
     TRequestContext
   >,
-  'inputSchema' | 'outputSchema' | 'suspendSchema' | 'resumeSchema'
+  'inputSchema' | 'outputSchema' | 'suspendSchema' | 'resumeSchema' | 'execute'
 > & {
   inputSchema?: TInputSchema;
   outputSchema?: TOutputSchema;
   suspendSchema?: TSuspendSchema;
   resumeSchema?: TResumeSchema;
+  execute?: ToolExecuteFunction<InferSchema<TInputSchema>, InferSchema<TOutputSchema>, TContext, TRequestContext>;
 };
 export function createTool<
   TId extends string = string,

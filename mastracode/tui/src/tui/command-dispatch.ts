@@ -46,6 +46,7 @@ import {
   handleObservabilityCommand,
   handleGithubCommand,
   handleGoalCommand,
+  handleWorkflowsCommand,
   handlePruneCommand,
 } from './commands/index.js';
 import { isCurrentThreadActive, sendSlashCommandMessage } from './commands/send-slash-command-message.js';
@@ -171,6 +172,10 @@ export async function dispatchSlashCommand(
       return true;
     case 'sandbox':
       await handleSandboxCmd(ctx, args);
+      return true;
+    case 'workflows':
+    case 'workflow':
+      await handleWorkflowsCommand(ctx, args, rawArgsText);
       return true;
     case 'mode':
       await handleModeCommand(ctx, args);

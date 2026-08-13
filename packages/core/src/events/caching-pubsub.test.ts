@@ -146,6 +146,107 @@ describe('CachingPubSub', () => {
       expect(history[0].index).toBe(0);
       expect(history[0].type).toBe('new-first');
     });
+
+    describe('localOnly', () => {
+      // `localOnly` events are never relayed to other instances, so nothing can
+      // replay them from the shared cache. Caching them grows the store without
+      // bound — `workflow.events.v2.*` watch events carry cumulative step results
+      // and run to megabytes each.
+      it('should not cache localOnly events', async () => {
+        const topic = 'workflow.events.v2.run-1';
+
+        await cachingPubsub.publish(
+          topic,
+          { type: 'watch', runId: 'run-1', data: { big: 'payload' } },
+          {
+            localOnly: true,
+          },
+        );
+        await new Promise(resolve => setTimeout(resolve, 10));
+
+        expect(await cachingPubsub.getHistory(topic)).toHaveLength(0);
+      });
+
+      it('should not allocate an index counter for localOnly events', async () => {
+        const topic = 'workflow.events.v2.run-2';
+
+        await cachingPubsub.publish(topic, { type: 'watch', runId: 'run-2', data: {} }, { localOnly: true });
+        await new Promise(resolve => setTimeout(resolve, 10));
+
+        // A counter key would survive the run and leak forever, since nothing
+        // clears a topic that was never cached.
+        expect(await cache.get(`pubsub:${topic}:counter`)).toBeUndefined();
+      });
+
+      it('should still deliver localOnly events live to subscribers', async () => {
+        const topic = 'local-live-topic';
+        const receivedEvents: Event[] = [];
+
+        await cachingPubsub.subscribe(topic, event => {
+          receivedEvents.push(event);
+        });
+
+        await cachingPubsub.publish(
+          topic,
+          { type: 'watch', runId: 'run-1', data: { foo: 'bar' } },
+          {
+            localOnly: true,
+          },
+        );
+
+        expect(receivedEvents).toHaveLength(1);
+        expect(receivedEvents[0]).toMatchObject({ type: 'watch', runId: 'run-1', data: { foo: 'bar' } });
+        expect(receivedEvents[0].id).toBeDefined();
+        expect(receivedEvents[0].createdAt).toBeInstanceOf(Date);
+        // No index: the event was never assigned one from the counter.
+        expect(receivedEvents[0].index).toBeUndefined();
+      });
+
+      it('should forward the localOnly option to the inner pubsub', async () => {
+        const topic = 'local-forward-topic';
+        const publishSpy = vi.spyOn(innerPubsub, 'publish');
+
+        await cachingPubsub.publish(topic, { type: 'watch', runId: 'run-1', data: {} }, { localOnly: true });
+
+        expect(publishSpy).toHaveBeenCalledWith(topic, expect.objectContaining({ type: 'watch' }), {
+          localOnly: true,
+        });
+      });
+
+      it('should keep cached indices gap-free across interleaved localOnly publishes', async () => {
+        const topic = 'mixed-topic';
+
+        await cachingPubsub.publish(topic, { type: 'cached-first', runId: 'run-1', data: {} });
+        await cachingPubsub.publish(topic, { type: 'local', runId: 'run-1', data: {} }, { localOnly: true });
+        await cachingPubsub.publish(topic, { type: 'cached-second', runId: 'run-1', data: {} });
+        await new Promise(resolve => setTimeout(resolve, 10));
+
+        const history = await cachingPubsub.getHistory(topic);
+        expect(history.map(event => [event.type, event.index])).toEqual([
+          ['cached-first', 0],
+          ['cached-second', 1],
+        ]);
+      });
+
+      it('should deliver live localOnly events to a replay subscriber without caching them', async () => {
+        const topic = 'replay-mixed-topic';
+        const receivedEvents: Event[] = [];
+
+        await cachingPubsub.publish(topic, { type: 'cached-first', runId: 'run-1', data: {} });
+        await new Promise(resolve => setTimeout(resolve, 10));
+
+        await cachingPubsub.subscribeWithReplay(topic, event => {
+          receivedEvents.push(event);
+        });
+
+        await cachingPubsub.publish(topic, { type: 'local', runId: 'run-1', data: {} }, { localOnly: true });
+        await cachingPubsub.publish(topic, { type: 'cached-second', runId: 'run-1', data: {} });
+        await new Promise(resolve => setTimeout(resolve, 10));
+
+        expect(receivedEvents.map(event => event.type)).toEqual(['cached-first', 'local', 'cached-second']);
+        expect(await cachingPubsub.getHistory(topic)).toHaveLength(2);
+      });
+    });
   });
 
   describe('subscribe', () => {
@@ -438,6 +539,52 @@ describe('CachingPubSub', () => {
 
       expect(history1).toHaveLength(0);
       expect(history2).toHaveLength(1);
+    });
+
+    it('forwards clearTopic to an inner transport that implements it', async () => {
+      // A persistent inner (e.g. Redis Streams) must be told to delete its
+      // underlying stream — otherwise wrapping it in CachingPubSub turns
+      // clearTopic into a cache-only no-op and the inner storage leaks.
+      class ClearableInner extends PubSub {
+        clearTopic = vi.fn(async (_topic: string) => {});
+        async publish(): Promise<void> {}
+        async subscribe(): Promise<void> {}
+        async unsubscribe(): Promise<void> {}
+        async flush(): Promise<void> {}
+      }
+      const inner = new ClearableInner();
+      const wrapped = new CachingPubSub(inner, cache);
+
+      await wrapped.clearTopic('some-topic');
+
+      expect(inner.clearTopic).toHaveBeenCalledWith('some-topic');
+    });
+
+    it('does not throw when the inner transport does not override clearTopic', async () => {
+      // EventEmitterPubSub retains nothing per topic and relies on the
+      // PubSub base class's no-op clearTopic; forwarding must resolve cleanly.
+      await expect(cachingPubsub.clearTopic('no-inner-hook')).resolves.toBeUndefined();
+    });
+
+    it('does not reject when the cache or inner transport fails', async () => {
+      // The base-class contract says clearTopic is best-effort and
+      // non-throwing: callers (DurableAgent, WorkflowEventProcessor) invoke
+      // it fire-and-forget, so a rejection here would surface as an
+      // unhandledRejection. Failures must be logged, not thrown.
+      class FailingInner extends PubSub {
+        override clearTopic = vi.fn(async (_topic: string) => {
+          throw new Error('inner delete failed');
+        });
+        async publish(): Promise<void> {}
+        async subscribe(): Promise<void> {}
+        async unsubscribe(): Promise<void> {}
+        async flush(): Promise<void> {}
+      }
+      const logger = { error: vi.fn() };
+      const wrapped = new CachingPubSub(new FailingInner(), cache, { logger: logger as any });
+
+      await expect(wrapped.clearTopic('failing-topic')).resolves.toBeUndefined();
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('failing-topic'), expect.any(Error));
     });
   });
 
